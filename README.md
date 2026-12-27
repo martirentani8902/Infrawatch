@@ -6,7 +6,7 @@ Su objetivo es centralizar la información de los servidores, recolectar métric
 
 El proyecto se desarrolla también como un laboratorio práctico de ingeniería de software, arquitectura backend, administración de sistemas y automatización de infraestructura.
 
-> **Estado del proyecto:** en desarrollo. La API de inventario y los componentes internos de monitoreo están implementados, pero todavía se encuentran en etapa de corrección y pruebas. La API de monitoreo aún no está disponible.
+> **Estado del proyecto:** v0.2.0 — backend funcional bajo demanda. El inventario, la recolección remota, la persistencia y las consultas de últimas mediciones e historial están implementados; la recolección y las consultas de métricas fueron verificadas manualmente en el laboratorio. La recolección automática, la interfaz web y las pruebas de integración completas quedan pendientes. No está preparado para producción.
 
 ## Funcionalidades
 
@@ -25,7 +25,10 @@ El proyecto se desarrolla también como un laboratorio práctico de ingeniería 
 - Recolección e interpretación de métricas del kernel.
 - Cálculo de utilización de CPU a partir de dos muestras de contadores acumulativos.
 - Asociación de cada medición con el servidor correspondiente y un timestamp en UTC.
+- Recolección bajo demanda de una métrica específica o de todas las métricas de un servidor.
 - Persistencia y consulta de la última medición de cada tipo.
+- Consulta de mediciones históricas por intervalo temporal.
+- Manejo de SSH deshabilitado, timeout, fallo de autenticación y resultados parciales de recolección.
 
 | Métrica | Fuente | Datos |
 | --- | --- | --- |
@@ -53,7 +56,7 @@ InfraWatch utiliza una arquitectura por capas organizada como un monolito modula
 ```mermaid
 flowchart TD
     API["FastAPI"] --> INV["ServerService"]
-    API -. "API pendiente" .-> MON["MonitoringService"]
+    API --> MON["MonitoringService"]
     MON --> INV
     INV --> SR["ServerRepository"]
     MON --> MR["MetricsRepository"]
@@ -92,7 +95,7 @@ InfraWatch/
 │   │   ├── exceptions.py
 │   │   └── service.py
 │   ├── monitoring/
-│   │   ├── api/                # Dependencias; endpoints pendientes
+│   │   ├── api/                # Routers, esquemas y dependencias
 │   │   ├── domain/
 │   │   │   ├── collectors/     # CPU, memoria y carga
 │   │   │   ├── metrics.py
@@ -117,7 +120,7 @@ InfraWatch/
 - Una instancia de PostgreSQL accesible, con una base de datos y un usuario preparados para la aplicación.
 - Servidores Linux con acceso SSH mediante clave pública para el monitoreo.
 
-Las instrucciones siguientes están orientadas a un entorno de desarrollo. La versión actual requiere corregir los errores de inicialización y recolección antes de completar las pruebas de puesta en marcha.
+Las instrucciones siguientes están orientadas a un entorno de desarrollo y laboratorio.
 
 ### 1. Preparar el entorno virtual
 
@@ -127,7 +130,6 @@ Desde la raíz del proyecto, en Windows (PowerShell):
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-python -m pip install paramiko pytest
 ```
 
 En Linux:
@@ -136,10 +138,7 @@ En Linux:
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m pip install paramiko pytest
 ```
-
-> Paramiko y pytest se instalan por separado porque todavía no están incluidos en el archivo de dependencias de la versión actual.
 
 ### 2. Configurar las variables de entorno
 
@@ -162,7 +161,7 @@ El archivo de hosts conocidos debe contener las claves públicas verificadas de 
 
 ### 3. Inicializar la base de datos
 
-Una vez corregido el script de inicialización, ejecutar desde la raíz:
+Ejecutar desde la raíz sobre una base de datos vacía:
 
 ```bash
 python -m scripts.init_db
@@ -184,7 +183,7 @@ El servidor de desarrollo no debe exponerse a redes no confiables mientras no se
 
 ## API REST
 
-Rutas de inventario definidas actualmente. Su comportamiento integral todavía se encuentra en verificación.
+### Inventario
 
 | Método | Endpoint | Descripción |
 | --- | --- | --- |
@@ -197,7 +196,41 @@ Rutas de inventario definidas actualmente. Su comportamiento integral todavía s
 
 Las operaciones de escritura admiten solicitudes masivas. La consulta de inventario admite los parámetros opcionales `role`, `status` y `order_by`.
 
-Los endpoints de recolección y consulta de métricas se incorporarán en una etapa posterior.
+### Monitoreo
+
+| Método | Endpoint | Descripción |
+| --- | --- | --- |
+| POST | `/api/v1/monitoring/servers/{server_id}/collect/all` | Recolectar y almacenar todas las métricas |
+| POST | `/api/v1/monitoring/servers/{server_id}/collect/{metric_type}` | Recolectar y almacenar una métrica específica |
+| GET | `/api/v1/monitoring/servers/{server_id}/metrics/{metric_type}` | Consultar la última medición almacenada |
+| GET | `/api/v1/monitoring/servers/{server_id}/metrics/{metric_type}/history` | Consultar el historial de mediciones |
+
+`server_id` debe ser el UUID de un servidor registrado. Los valores admitidos para `metric_type` son `memory`, `load` y `cpu`. El servidor debe tener SSH habilitado en el inventario para que la recolección pueda ejecutarse.
+
+Las consultas GET recuperan información de PostgreSQL sin realizar una nueva conexión SSH.
+
+#### Consulta histórica
+
+Los parámetros de consulta `start` y `end` son obligatorios. Se expresan como fechas ISO 8601 con zona horaria. Ambos extremos del intervalo están incluidos y las mediciones se devuelven ordenadas cronológicamente.
+
+Ejemplo de consulta de CPU (reemplazar `SERVER_UUID` por el UUID correspondiente):
+
+```http
+GET /api/v1/monitoring/servers/SERVER_UUID/metrics/cpu/history?start=2026-12-27T12:00:00Z&end=2026-12-27T13:00:00Z
+```
+
+Un intervalo válido sin mediciones devuelve una lista vacía. Un rango con `start > end` o una fecha sin zona horaria devuelve HTTP 422.
+
+#### Manejo de errores de monitoreo
+
+| Código HTTP | Caso |
+| --- | --- |
+| 200 | Recolección bajo demanda o consulta completada; la recolección de todas las métricas informa sus fallos individuales en el cuerpo de la respuesta |
+| 404 | Servidor no encontrado durante la recolección o ausencia de última medición |
+| 409 | SSH deshabilitado en el inventario |
+| 422 | UUID, tipo de métrica o intervalo temporal inválido |
+| 502 | Fallo de autenticación SSH |
+| 504 | Timeout SSH |
 
 ## Pruebas
 
@@ -211,11 +244,12 @@ La cobertura de monitoreo, persistencia y pruebas de integración está pendient
 
 ## Roadmap
 
-- [ ] Corregir y verificar los flujos de inventario y monitoreo.
-- [ ] Completar la API REST de monitoreo.
-- [ ] Implementar consultas históricas de métricas.
-- [ ] Ampliar las pruebas unitarias y de integración.
+- [x] Implementar el inventario y sus operaciones CRUD.
+- [x] Implementar la API REST de monitoreo bajo demanda y persistencia de métricas.
+- [x] Implementar consultas de última medición e historial.
 - [ ] Implementar recolección periódica y concurrente.
+- [ ] Ampliar las pruebas unitarias y de integración.
+- [ ] Incorporar límites o paginación para consultas históricas.
 - [ ] Incorporar políticas de retención de métricas.
 - [ ] Incorporar autenticación, autorización y logging.
 - [ ] Gestionar migraciones de base de datos.
