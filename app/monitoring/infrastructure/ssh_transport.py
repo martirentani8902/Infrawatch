@@ -23,7 +23,7 @@ class SSHTransport():
                              allow_agent=False,
                              look_for_keys=False)
 
-    def execute_command(self, command: str) -> dict[str, str]:
+    def execute_command(self, command: str) -> dict[str, str | int]:
         stdin, stdout, stderr = self._client.exec_command(command)
 
         output = {"stdout": stdout.read().decode("utf-8"),

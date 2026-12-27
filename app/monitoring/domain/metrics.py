@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 from enum import StrEnum
+from __future__ import annotations
 
 class MetricType(StrEnum):
     MEMORY = "memory"
@@ -10,16 +11,16 @@ class MetricType(StrEnum):
 
 @dataclass(frozen=True)
 class MemoryMetrics:
-    memory_total_bytes: int | None = None
-    memory_available_bytes: int | None = None
-    swap_total_bytes: int | None = None
-    swap_free_bytes: int | None = None
+    memory_total_bytes: int
+    memory_available_bytes: int
+    swap_total_bytes: int
+    swap_free_bytes: int
 
 @dataclass(frozen=True)
 class LoadMetrics():
-    load_average_1min: float | None = None
-    load_average_5min: float | None = None
-    load_average_15min: float | None = None
+    load_average_1min: float
+    load_average_5min: float
+    load_average_15min: float
 
 @dataclass(frozen=True)
 class CPUCounters:
@@ -38,14 +39,14 @@ class CPUCounters:
 
 @dataclass(frozen=True)
 class CPUMetrics:
-    utilization_percent: float | None = None
-    user_percent: float | None = None
-    system_percent: float | None = None
-    idle_percent: float | None = None
-    iowait_percent: float | None = None
-    irq_percent: float | None = None
-    softirq_percent: float | None = None
-    steal_percent: float | None = None
+    utilization_percent: float
+    user_percent: float
+    system_percent: float 
+    idle_percent: float
+    iowait_percent: float
+    irq_percent: float
+    softirq_percent: float
+    steal_percent: float 
 
     @classmethod
     def from_counters(cls, 
@@ -61,6 +62,8 @@ class CPUMetrics:
         delta_softirq = current.softirq - previous.softirq
         delta_steal = current.steal - previous.steal
         delta_total = current.total_ticks - previous.total_ticks
+        if delta_total <= 0:
+            raise ValueError("Invalid CPU measurement interval")
         utilization_percent = (delta_total - delta_idle - delta_iowait) / delta_total * 100
         user_percent = delta_user / delta_total * 100
         system_percent = delta_system / delta_total * 100

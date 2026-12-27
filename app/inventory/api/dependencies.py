@@ -1,6 +1,6 @@
 from app.core.config import DB_HOST, DB_NAME, DB_USER, DB_PASSWORD, DB_PORT
 from app.core.database import Database
-from app.inventory.infraestructure.postgres_repository import ServerPostgresRepository
+from app.inventory.infrastructure.postgres_repository import ServerPostgresRepository
 from app.inventory.service import ServerService
 
 database = Database(DB_HOST, DB_NAME, DB_USER, DB_PASSWORD, DB_PORT)

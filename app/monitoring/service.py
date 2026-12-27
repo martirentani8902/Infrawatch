@@ -4,11 +4,11 @@ from time import sleep
 from datetime import datetime, timezone
 from app.common.validators import validate_type
 from app.inventory.service import ServerService
-from app.monitoring.infraestructure.ssh_transport import SSHTransport
+from app.monitoring.infrastructure.ssh_transport import SSHTransport
 from app.monitoring.domain.collectors import (ProcStatCollector, ProcLoadAvgCollector, ProcMemInfoCollector)
 from app.monitoring.domain.metrics import MemoryMetrics, LoadMetrics, CPUMetrics, CPUCounters, MetricType, MetricSample
 from app.monitoring.domain.repository import MetricsRepository
-from app.monitoring.exceptions import CollectionError
+from app.monitoring.exceptions import CollectionError, SSHDisabled
 
 COLLECTORS = {MetricType.MEMORY: ProcMemInfoCollector(),
               MetricType.LOAD: ProcLoadAvgCollector(),
@@ -31,6 +31,8 @@ class MonitoringService:
         validate_type(server_id, UUID, "server_id")
         validate_type(metric_type, MetricType, "metric_type")
         transport = self._create_transport(server_id)
+        if transport is None:
+            raise SSHDisabled
         try:
             transport.connect()
             metrics = self._collect(transport, metric_type)
@@ -46,6 +48,8 @@ class MonitoringService:
                     ) -> dict[MetricType, str]:
         validate_type(server_id, UUID, "server_id")
         transport = self._create_transport(server_id)
+        if transport is None:
+            raise SSHDisabled
         failed = {}
         try:
             transport.connect()
@@ -90,8 +94,11 @@ class MonitoringService:
 
     def _create_transport(self, server_id: UUID) -> SSHTransport:
         server = self._server_service.get_server_by_uuid(server_id)
-        return SSHTransport(server.ip_address, 
-                            server.ssh.port, 
-                            server.ssh.user,
-                            self._private_key_path,
-                            self._known_hosts_path)
+        if server.ssh.enabled:
+            return SSHTransport(server.ip_address, 
+                                server.ssh.port, 
+                                server.ssh.user,
+                                self._private_key_path,
+                                self._known_hosts_path)
+        else:
+            return None

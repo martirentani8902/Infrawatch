@@ -24,7 +24,7 @@ class MetricsPostgresRepository(MetricsRepository):
                 raise TypeError(f"Unsupported metric type: "
                                 f"{type(sample.metric).__name__}")
 
-    def get_latest_metric(self, server_id: UUID, metric_type: MetricType) -> MetricSample:
+    def get_latest_metric(self, server_id: UUID, metric_type: MetricType) -> MetricSample | None:
         getters = {
             MetricType.MEMORY: self._get_latest_memory_metric,
             MetricType.LOAD: self._get_latest_load_metric,

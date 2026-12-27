@@ -9,5 +9,5 @@ class MetricsRepository(ABC):
         pass
 
     @abstractmethod
-    def get_latest_metric(self, server_id: UUID, metric_type: MetricType) -> MetricSample:
+    def get_latest_metric(self, server_id: UUID, metric_type: MetricType) -> MetricSample | None:
         pass

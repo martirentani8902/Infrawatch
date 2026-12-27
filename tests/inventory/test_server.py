@@ -6,7 +6,7 @@ from app.inventory.domain.server import Server, ServerRole, ServerStatus, Server
 @pytest.mark.parametrize("field", list(ServerData))
 def test_server_attributes_existence(field: ServerData):
     server = Server("prueba", "10.10.10.10")
-    hasattr(server, field.value)
+    assert hasattr(server, field.value)
 
 def test_server_uuid_gen():
     server = Server("test", "10.10.10.10")
