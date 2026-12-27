@@ -1,5 +1,6 @@
 import psycopg
 from uuid import UUID
+from datetime import datetime
 from app.core.database import Database
 from app.inventory import exceptions
 from app.monitoring.domain.repository import MetricsRepository
@@ -27,14 +28,6 @@ class MetricsPostgresRepository(MetricsRepository):
                                     f"{type(sample.metric).__name__}")
         except psycopg.errors.ForeignKeyViolation as e:
             raise exceptions.ServerNotFound([sample.server_id]) from e
-
-    def get_latest_metric(self, server_id: UUID, metric_type: MetricType) -> MetricSample | None:
-        getters = {
-            MetricType.MEMORY: self._get_latest_memory_metric,
-            MetricType.LOAD: self._get_latest_load_metric,
-            MetricType.CPU: self._get_latest_cpu_metric
-        }
-        return getters[metric_type](server_id)
 
 
     def _save_memory_metric(self, sample: MetricSample) -> None:
@@ -98,6 +91,16 @@ class MetricsPostgresRepository(MetricsRepository):
                   sample.server_id,
                   sample.collected_at)
         self._database.execute(query, params)
+
+
+    def get_latest_metric(self, server_id: UUID, metric_type: MetricType) -> MetricSample | None:
+        getters = {
+            MetricType.MEMORY: self._get_latest_memory_metric,
+            MetricType.LOAD: self._get_latest_load_metric,
+            MetricType.CPU: self._get_latest_cpu_metric
+        }
+        return getters[metric_type](server_id)
+
 
     def _get_latest_memory_metric(self, server_id: UUID) -> MetricSample | None:
         query = """SELECT 
@@ -168,3 +171,114 @@ class MetricsPostgresRepository(MetricsRepository):
             collected_at=row[0],
             metric=CPUMetrics(*row[1:])
         )
+
+
+    def get_metric_history(self, 
+                           server_id: UUID, 
+                           metric_type: MetricType,
+                           start: datetime,
+                           end: datetime
+                           ) -> MetricSample | None:
+        getters = {
+            MetricType.MEMORY: self._get_memory_history,
+            MetricType.LOAD: self._get_load_history,
+            MetricType.CPU: self._get_cpu_history
+        }
+        return getters[metric_type](server_id, start, end)
+
+
+    def _get_memory_history(self, 
+                            server_id: UUID, 
+                            start: datetime, 
+                            end: datetime
+                            ) -> list[MetricSample] | None:
+        query = """ 
+        SELECT
+        collected_at,
+        memory_total_bytes,
+        memory_available_bytes,
+        swap_total_bytes,
+        swap_free_bytes
+        FROM memory_metrics
+        WHERE server_id = %s
+        AND collected_at >= %s
+        AND collected_at <= %s
+        ORDER BY collected_at ASC
+        """
+        params = (server_id, start, end)
+        rows = self._database.fetchall(query, params)
+        if rows is None:
+            return None
+        metrics = []
+        for row in rows:
+            metrics.append(MetricSample(server_id=server_id,
+                                        collected_at=row[0],
+                                        metric=MemoryMetrics(*row[1:])
+                                        )
+                            )
+        return metrics
+
+    def _get_load_history(self,
+                          server_id: UUID,
+                          start: datetime,
+                          end: datetime
+                          ) -> list[MetricSample] | None:
+        query = """ 
+        SELECT
+        collected_at,
+        load_average_1min,
+        load_average_5min,
+        load_average_15min
+        FROM load_metrics
+        WHERE server_id = %s
+        AND collected_at >= %s
+        AND collected_at <= %s
+        ORDER BY collected_at ASC
+        """
+        params = (server_id, start, end)
+        rows = self._database.fetchall(query, params)
+        if rows is None:
+            return None
+        metrics = []
+        for row in rows:
+            metrics.append(MetricSample(server_id=server_id,
+                                        collected_at=row[0],
+                                        metric=LoadMetrics(*row[1:])
+                                        )
+                            )
+        return metrics
+
+    def _get_cpu_history(self,
+                         server_id: UUID,
+                         start: datetime,
+                         end: datetime
+                         ) -> list[MetricSample] | None:
+        query = """ 
+        SELECT
+        collected_at,
+        utilization_percent,
+        user_percent,
+        system_percent,
+        idle_percent,
+        iowait_percent,
+        irq_percent,
+        softirq_percent,
+        steal_percent
+        FROM cpu_metrics
+        WHERE server_id = %s
+        AND collected_at >= %s
+        AND collected_at <= %s
+        ORDER BY collected_at ASC
+        """
+        params = (server_id, start, end)
+        rows = self._database.fetchall(query, params)
+        if rows is None:
+            return None
+        metrics = []
+        for row in rows:
+            metrics.append(MetricSample(server_id=server_id,
+                                        collected_at=row[0],
+                                        metric=CPUMetrics(*row[1:])
+                                    )
+                            )
+        return metrics

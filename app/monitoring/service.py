@@ -8,7 +8,7 @@ from app.monitoring.infrastructure.ssh_transport import SSHTransport
 from app.monitoring.domain.collectors import (ProcStatCollector, ProcLoadAvgCollector, ProcMemInfoCollector)
 from app.monitoring.domain.metrics import MemoryMetrics, LoadMetrics, CPUMetrics, CPUCounters, MetricType, MetricSample
 from app.monitoring.domain.repository import MetricsRepository
-from app.monitoring.exceptions import CollectionError, SSHDisabled
+from app.monitoring.exceptions import CollectionError, SSHDisabled, InvalidTimeRange
 
 COLLECTORS = {MetricType.MEMORY: ProcMemInfoCollector(),
               MetricType.LOAD: ProcLoadAvgCollector(),
@@ -91,6 +91,20 @@ class MonitoringService:
         validate_type(server_id, UUID, "server_id")
         validate_type(metric_type, MetricType, "metric_type")
         return self._repository.get_latest_metric(server_id, metric_type)
+
+    def get_metric_history(self,
+                           server_id: UUID,
+                           metric_type: MetricType,
+                           start: datetime,
+                           end: datetime
+                           ) -> list[MetricSample] | None:
+        validate_type(server_id, UUID, "server_id")
+        validate_type(metric_type, MetricType, "metric_type")
+        validate_type(start, datetime, "start")
+        validate_type(end, datetime, "end")
+        if start > end:
+            raise InvalidTimeRange
+        return self._repository.get_metric_history(server_id, metric_type, start, end)
 
     def _create_transport(self, server_id: UUID) -> SSHTransport | None:
         server = self._server_service.get_server_by_uuid(server_id)

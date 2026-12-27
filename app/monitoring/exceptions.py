@@ -16,3 +16,8 @@ class SSHAuthenticationError(Exception):
 
     def __init__(self):
         super().__init__("""SSH Authentication error""")
+
+class InvalidTimeRange(Exception):
+
+    def __init__(self):
+        super().__init__("""The start datetime must be earlier or equal to the end datetime""")
