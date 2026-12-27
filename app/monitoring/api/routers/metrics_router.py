@@ -1,8 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from uuid import UUID
 from typing import Annotated
+from datetime import datetime
+from pydantic import AwareDatetime
 from app.inventory.exceptions import ServerNotFound
-from app.monitoring.exceptions import SSHDisabled, SSHTimeout, SSHAuthenticationError
+from app.monitoring.exceptions import SSHDisabled, SSHTimeout, SSHAuthenticationError, InvalidTimeRange
+from app.monitoring.api.schemas.metrics_schemas import MetricSampleResponse
 from app.monitoring.domain.metrics import MetricType
 from app.monitoring.api.dependencies import get_monitor
 from app.monitoring.service import MonitoringService
@@ -14,7 +17,7 @@ MonitoringDep = Annotated[
 
 router = APIRouter(prefix="/monitoring", tags=["Monitoring"])
 
-@router.get("/servers/{server_id}/metrics/{metric_type}", status_code=200)
+@router.get("/servers/{server_id}/metrics/{metric_type}", response_model=MetricSampleResponse)
 def get_latest_metric(server_id: UUID, metric_type: MetricType, monitor: MonitoringDep):
     sample = monitor.get_latest_metric(server_id, metric_type)
     if sample is None:
@@ -25,6 +28,28 @@ def get_latest_metric(server_id: UUID, metric_type: MetricType, monitor: Monitor
             }
         )
     return sample
+
+@router.get("/servers/{server_id}/metrics/{metric_type}/history", response_model=list[MetricSampleResponse])
+def get_metric_history(server_id: UUID, 
+                       metric_type: MetricType, 
+                       start: AwareDatetime, 
+                       end: AwareDatetime,
+                       monitor: MonitoringDep):
+    try:
+        samples = monitor.get_metric_history(server_id, metric_type, start, end)
+    except InvalidTimeRange as e:
+        raise HTTPException(
+            status_code=422,
+            detail= str(e)
+        ) from e
+    if samples is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "message": str(ServerNotFound([server_id]))
+            }
+        )
+    return samples
 
 @router.post("/servers/{server_id}/collect/all", status_code=200)
 def collect_all_metrics(server_id: UUID, monitor: MonitoringDep):

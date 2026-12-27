@@ -88,7 +88,7 @@ InfraWatch/
 │   ├── inventory/
 │   │   ├── api/                # Routers, esquemas y dependencias
 │   │   ├── domain/             # Server, SSHConfig y contrato del repositorio
-│   │   ├── infraestructure/    # Repositorio PostgreSQL
+│   │   ├── infrastructure/    # Repositorio PostgreSQL
 │   │   ├── exceptions.py
 │   │   └── service.py
 │   ├── monitoring/
@@ -97,7 +97,7 @@ InfraWatch/
 │   │   │   ├── collectors/     # CPU, memoria y carga
 │   │   │   ├── metrics.py
 │   │   │   └── repository.py
-│   │   ├── infraestructure/    # Transporte SSH y repositorio PostgreSQL
+│   │   ├── infrastructure/    # Transporte SSH y repositorio PostgreSQL
 │   │   ├── exceptions.py
 │   │   └── service.py
 │   └── main.py
