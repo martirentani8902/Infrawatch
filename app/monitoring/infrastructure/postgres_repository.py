@@ -1,6 +1,7 @@
 import psycopg
 from uuid import UUID
 from app.core.database import Database
+from app.inventory import exceptions
 from app.monitoring.domain.repository import MetricsRepository
 from app.monitoring.domain.metrics import MetricSample, MetricType, MemoryMetrics, LoadMetrics, CPUMetrics
 
@@ -10,19 +11,22 @@ class MetricsPostgresRepository(MetricsRepository):
         self._database = database
 
     def save_metric(self, sample: MetricSample) -> None:
-        match sample.metric:
-            case MemoryMetrics():
-                self._save_memory_metric(sample)
-            
-            case LoadMetrics():
-                self._save_load_metric(sample)
+        try:
+            match sample.metric:
+                case MemoryMetrics():
+                    self._save_memory_metric(sample)
+                
+                case LoadMetrics():
+                    self._save_load_metric(sample)
 
-            case CPUMetrics():
-                self._save_cpu_metric(sample)
+                case CPUMetrics():
+                    self._save_cpu_metric(sample)
 
-            case _:
-                raise TypeError(f"Unsupported metric type: "
-                                f"{type(sample.metric).__name__}")
+                case _:
+                    raise TypeError(f"Unsupported metric type: "
+                                    f"{type(sample.metric).__name__}")
+        except psycopg.errors.ForeignKeyViolation as e:
+            raise exceptions.ServerNotFound([sample.server_id]) from e
 
     def get_latest_metric(self, server_id: UUID, metric_type: MetricType) -> MetricSample | None:
         getters = {
@@ -30,7 +34,6 @@ class MetricsPostgresRepository(MetricsRepository):
             MetricType.LOAD: self._get_latest_load_metric,
             MetricType.CPU: self._get_latest_cpu_metric
         }
-
         return getters[metric_type](server_id)
 
 

@@ -1,8 +1,9 @@
+from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 from enum import StrEnum
-from __future__ import annotations
+
 
 class MetricType(StrEnum):
     MEMORY = "memory"

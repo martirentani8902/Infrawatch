@@ -92,7 +92,7 @@ class MonitoringService:
         validate_type(metric_type, MetricType, "metric_type")
         return self._repository.get_latest_metric(server_id, metric_type)
 
-    def _create_transport(self, server_id: UUID) -> SSHTransport:
+    def _create_transport(self, server_id: UUID) -> SSHTransport | None:
         server = self._server_service.get_server_by_uuid(server_id)
         if server.ssh.enabled:
             return SSHTransport(server.ip_address, 

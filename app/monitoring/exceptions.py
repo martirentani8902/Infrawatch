@@ -1,7 +1,18 @@
 class CollectionError(Exception):
-    """Error durante la recoleccion de una metrica"""
-    pass
+    def __init__(self):
+        super.__init__("Error when collecting metric")
 
 class SSHDisabled(Exception):
-    """The server has SSH disabled"""
-    pass
+
+    def __init__(self):
+        super().__init__("""The server has SSH disabled""")
+
+class SSHTimeout(Exception):
+
+    def __init__(self):
+        super().__init__("""Timeout of the SSH connection""")
+
+class SSHAuthenticationError(Exception):
+
+    def __init__(self):
+        super().__init__("""SSH Authentication error""")
