@@ -1,0 +1,60 @@
+# Python - Bytecode y caché
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Entornos virtuales
+.venv/
+venv/
+env/
+
+# Variables de entorno y credenciales
+.env
+.env.*
+!.env.example
+
+# Claves privadas y certificados
+*.pem
+*.key
+*.ppk
+id_rsa
+id_ed25519
+id_ecdsa
+id_dsa
+
+# IDE y editores
+.idea/
+.vscode/
+
+# Testing y cobertura
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Analizadores estáticos
+.mypy_cache/
+.ruff_cache/
+.pyright/
+
+# Distribución y empaquetado
+build/
+dist/
+*.egg-info/
+
+# Logs
+*.log
+logs/
+
+# Archivos temporales
+*.tmp
+*.bak
+
+# Archivos del sistema operativo
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Archivos comprimidos
+*.zip
+*.tar.gz
