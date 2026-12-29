@@ -5,6 +5,7 @@ from app.core.config import DB_HOST, DB_NAME, DB_USER, DB_PASSWORD, DB_PORT
 database = Database(DB_HOST, DB_NAME, DB_USER, DB_PASSWORD, DB_PORT)
 
 def initialize(database: Database):
+    database.open_pool()
     with database.connect() as conn:
         with conn.cursor() as cur:
             query = """CREATE TABLE servers(
@@ -60,6 +61,7 @@ def initialize(database: Database):
             query = """CREATE INDEX idx_cpu_metrics_server_time ON cpu_metrics
             (server_id, collected_at DESC)"""
             cur.execute(query)
+    database.close_pool()
 
 if __name__ == "__main__":
     initialize(database)
