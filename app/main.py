@@ -31,6 +31,7 @@ async def lifespan(app: FastAPI):
         yield
     except Exception:
         logger.exception("Application lifecycle failed")
+        raise
     finally:
         logger.info("Shutting down app")
         try:
