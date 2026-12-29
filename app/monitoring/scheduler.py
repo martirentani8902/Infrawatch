@@ -37,6 +37,7 @@ class Scheduler:
 
     def shutdown(self):
         self._shutdown.set()
-        self._thread.join()
+        if self._thread.is_alive():
+            self._thread.join()
         self._task_executor.shutdown()
 
