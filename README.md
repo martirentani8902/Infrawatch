@@ -128,7 +128,9 @@ flowchart TD
     END --> POOL["Cerrar executor y pool PostgreSQL"]
 ```
 
-Durante el apagado normal, la señal permite interrumpir la espera y dejar terminar el ciclo en curso antes de cerrar el executor y el pool de PostgreSQL. La señal no cancela las tareas ya enviadas.
+Durante el apagado normal, la señal permite interrumpir la espera y dejar terminar el ciclo en curso antes de cerrar el executor y el pool de PostgreSQL. La señal no cancela las tareas ya enviadas. El scheduler comprueba `Thread.is_alive()` antes de invocar `join()`, evitando esperar un hilo que nunca fue iniciado o que ya finalizó.
+
+Si ocurre una excepción durante la inicialización o dentro del contexto del `lifespan`, se registra y se propaga. El bloque `finally` intenta detener el scheduler si fue creado y cerrar el pool si existe.
 
 > El scheduler y el pool se crean por proceso de Uvicorn. Ejecutar la aplicación con un solo worker evita que varios procesos realicen la misma recolección automática. La coordinación entre procesos y entre una recolección manual y una automática del mismo servidor aún no está implementada.
 
@@ -210,11 +212,7 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-La versión actual de `requirements.txt` todavía no declara `psycopg-pool`, necesario para el nuevo acceso a PostgreSQL. Hasta actualizar ese archivo, instalar también:
-
-```bash
-python -m pip install psycopg-pool
-```
+Las dependencias, incluido `psycopg-pool`, se instalan desde `requirements.txt`.
 
 ### 2. Configurar las variables de entorno
 
@@ -237,19 +235,13 @@ El archivo de hosts conocidos debe contener las claves públicas verificadas de 
 
 ### 3. Inicializar la base de datos
 
-El esquema se define en `scripts/init_db.py`. Actualmente, su bloque principal no abre el pool antes de ejecutar `initialize`, por lo que `python -m scripts.init_db` falla con `PoolClosed`.
+Ejecutar desde la raíz del proyecto sobre una base de datos vacía:
 
-Mientras se corrige ese punto, abrir una consola de Python desde la raíz del proyecto y ejecutar el siguiente bloque sobre una base de datos vacía:
-
-```python
-from scripts.init_db import database, initialize
-
-try:
-    database.open_pool()
-    initialize(database)
-finally:
-    database.close_pool()
+```bash
+python -m scripts.init_db
 ```
+
+El script abre el pool de conexiones, crea las tablas e índices dentro de una transacción y cierra el pool al completar la inicialización. Queda pendiente garantizar el cierre del pool también cuando falle la inicialización.
 
 El script está destinado a crear las tablas e índices sobre una base de datos vacía. No constituye un sistema de migraciones y no debe ejecutarse repetidamente sobre un esquema existente.
 
@@ -337,8 +329,11 @@ Existe también un script de prueba manual en `tests/monitoring/test_scheduler.p
 - [x] Incorporar un pool de conexiones PostgreSQL.
 - [x] Integrar el scheduler y los recursos compartidos con el ciclo de vida de FastAPI.
 - [x] Incorporar logging básico.
-- [ ] Registrar los resultados y fallos individuales del scheduler, y reforzar el manejo de excepciones de inicio y apagado.
-- [ ] Actualizar las dependencias y el script de inicialización para el nuevo pool.
+- [x] Actualizar las dependencias y la inicialización de la base de datos para el nuevo pool.
+- [x] Propagar las excepciones del lifespan y proteger el `join()` del scheduler.
+- [ ] Registrar los resultados y fallos individuales del scheduler, y gestionar fallos del ciclo de recolección.
+- [ ] Garantizar el cierre del pool ante fallos en el script de inicialización.
+- [ ] Adaptar el script de prueba manual del scheduler a `start()` y `shutdown()`.
 - [ ] Ampliar las pruebas unitarias y de integración.
 - [ ] Incorporar límites o paginación para consultas históricas.
 - [ ] Incorporar políticas de retención de métricas.
