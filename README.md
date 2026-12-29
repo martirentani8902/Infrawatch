@@ -2,11 +2,11 @@
 
 InfraWatch es una aplicación backend de inventario y monitoreo de infraestructura orientada a la administración de servidores Linux.
 
-Su objetivo es centralizar la información de los servidores, recolectar métricas de forma remota mediante SSH y almacenar su historial en PostgreSQL para facilitar futuras consultas y tareas de diagnóstico.
+Su objetivo es centralizar la información de los servidores, recolectar métricas de forma remota mediante SSH, tanto bajo demanda como periódicamente, y almacenar su historial en PostgreSQL para facilitar futuras consultas y tareas de diagnóstico.
 
 El proyecto se desarrolla también como un laboratorio práctico de ingeniería de software, arquitectura backend, administración de sistemas y automatización de infraestructura.
 
-> **Estado del proyecto:** v0.2.0 — backend funcional bajo demanda. El inventario, la recolección remota, la persistencia y las consultas de últimas mediciones e historial están implementados; la recolección y las consultas de métricas fueron verificadas manualmente en el laboratorio. La recolección automática, la interfaz web y las pruebas de integración completas quedan pendientes. No está preparado para producción.
+> **Estado del proyecto:** backend en desarrollo con inventario, monitoreo bajo demanda y recolección automática concurrente. La persistencia y las consultas de últimas mediciones e historial están implementadas. El scheduler está integrado con el ciclo de vida de FastAPI y utiliza un pool de conexiones PostgreSQL compartido. Quedan pendientes el endurecimiento del manejo de fallos, las pruebas de integración completas y la interfaz web. No está preparado para producción.
 
 ## Funcionalidades
 
@@ -26,6 +26,8 @@ El proyecto se desarrolla también como un laboratorio práctico de ingeniería 
 - Cálculo de utilización de CPU a partir de dos muestras de contadores acumulativos.
 - Asociación de cada medición con el servidor correspondiente y un timestamp en UTC.
 - Recolección bajo demanda de una métrica específica o de todas las métricas de un servidor.
+- Recolección automática de los servidores con SSH habilitado, con hasta cinco tareas concurrentes.
+- Actualización del conjunto de servidores monitoreados en cada ciclo, a partir del inventario.
 - Persistencia y consulta de la última medición de cada tipo.
 - Consulta de mediciones históricas por intervalo temporal.
 - Manejo de SSH deshabilitado, timeout, fallo de autenticación y resultados parciales de recolección.
@@ -36,6 +38,15 @@ El proyecto se desarrolla también como un laboratorio práctico de ingeniería 
 | Carga del sistema | `/proc/loadavg` | Promedios de carga de 1, 5 y 15 minutos |
 | CPU | `/proc/stat` | Utilización, user, system, idle, iowait, IRQ, softIRQ y steal |
 
+### Ejecución y recursos compartidos
+
+- Scheduler en un hilo independiente, integrado con el `lifespan` de FastAPI.
+- Ejecución concurrente mediante `ThreadPoolExecutor`, con tareas y resultados representados por dataclasses.
+- Pool de conexiones PostgreSQL compartido por los servicios de inventario, monitoreo y la API.
+- Inyección de servicios mediante dependencias de FastAPI y `app.state`.
+- Señal de detención mediante `threading.Event` y espera del hilo del scheduler mediante `join()`.
+- Logging centralizado con el módulo estándar `logging`.
+
 ## Tecnologías
 
 | Tecnología | Uso |
@@ -45,6 +56,10 @@ El proyecto se desarrolla también como un laboratorio práctico de ingeniería 
 | Pydantic | Validación y serialización de datos de la API |
 | PostgreSQL | Persistencia del inventario y las métricas |
 | Psycopg 3 | Acceso a PostgreSQL |
+| psycopg_pool | Pool de conexiones PostgreSQL |
+| threading y concurrent.futures | Planificación y ejecución concurrente de tareas |
+| logging | Registro de eventos y diagnóstico |
+| python-dotenv | Carga de variables de entorno |
 | Paramiko | Comunicación SSH |
 | Uvicorn | Servidor ASGI |
 | pytest | Pruebas automatizadas |
@@ -55,8 +70,14 @@ InfraWatch utiliza una arquitectura por capas organizada como un monolito modula
 
 ```mermaid
 flowchart TD
-    API["FastAPI"] --> INV["ServerService"]
-    API --> MON["MonitoringService"]
+    LIFE["FastAPI lifespan"] --> API["FastAPI / routers"]
+    LIFE --> SCH["Scheduler (hilo independiente)"]
+    LIFE --> DB["Database / ConnectionPool"]
+    SCH --> INV["ServerService"]
+    SCH --> EX["Executor (5 workers)"]
+    EX --> MON["MonitoringService"]
+    API --> INV
+    API --> MON
     MON --> INV
     INV --> SR["ServerRepository"]
     MON --> MR["MetricsRepository"]
@@ -66,7 +87,7 @@ flowchart TD
     COL --> MET["Métricas del dominio"]
     SR --> PGSR["ServerPostgresRepository"]
     MR --> PGMR["MetricsPostgresRepository"]
-    PGSR --> DB["Database"]
+    PGSR --> DB
     PGMR --> DB
     DB --> PG[("PostgreSQL")]
 ```
@@ -76,10 +97,52 @@ flowchart TD
 - **Dominio:** define las entidades, métricas, contratos de persistencia y reglas de negocio.
 - **Infraestructura:** implementa el acceso a PostgreSQL y la comunicación por SSH.
 - **Collectors:** interpretan la información de Linux y la convierten en datos del dominio.
+- **Scheduler:** consulta el inventario y coordina los ciclos de recolección periódica.
+- **Executor:** distribuye las tareas entre hilos de trabajo y entrega sus resultados a medida que finalizan.
+- **Database:** administra el pool y encapsula las operaciones comunes de acceso a PostgreSQL.
+
+### Recolección automática y concurrencia
+
+Al iniciar la aplicación, el `lifespan` abre el pool de conexiones, construye los repositorios y servicios, guarda los servicios en `app.state` e inicia el hilo del scheduler. Los routers recuperan estas mismas instancias mediante `Depends` y `Request`.
+
+En cada ciclo, el scheduler:
+
+1. Consulta el inventario de servidores.
+2. Selecciona los servidores que tienen SSH habilitado.
+3. Crea una tarea por servidor, que llama a `MonitoringService.collect_all`.
+4. Ejecuta las tareas con un máximo de cinco workers y consume sus resultados a medida que terminan.
+5. Espera 60 segundos mediante `Event.wait(60)` antes de comenzar otro ciclo.
+
+La primera recolección se inicia sin esperar esos 60 segundos. El intervalo es una espera **después de terminar cada ciclo**, no una frecuencia fija independiente de su duración. Los cinco workers ejecutan tareas de distintos servidores; las métricas de cada servidor se recolectan secuencialmente mediante una conexión SSH.
+
+```mermaid
+flowchart TD
+    OPEN["Lifespan: abrir pool e iniciar scheduler"] --> CYCLE["Consultar inventario"]
+    CYCLE --> TASKS["Crear una tarea por servidor con SSH habilitado"]
+    TASKS --> EXEC["Ejecutar tareas (hasta 5 workers)"]
+    EXEC --> WAIT["Esperar 60 segundos o señal de detención"]
+    WAIT --> CHECK{"¿Evento activado?"}
+    CHECK -->|No| CYCLE
+    CHECK -->|Sí| END["Finalizar hilo del scheduler"]
+    STOP["Lifespan: Event.set() y join()"] -.-> WAIT
+    END --> POOL["Cerrar executor y pool PostgreSQL"]
+```
+
+Durante el apagado normal, la señal permite interrumpir la espera y dejar terminar el ciclo en curso antes de cerrar el executor y el pool de PostgreSQL. La señal no cancela las tareas ya enviadas.
+
+> El scheduler y el pool se crean por proceso de Uvicorn. Ejecutar la aplicación con un solo worker evita que varios procesos realicen la misma recolección automática. La coordinación entre procesos y entre una recolección manual y una automática del mismo servidor aún no está implementada.
+
+### Logging
+
+La configuración se encuentra en `app/core/logging_config.py`. El nivel global es `INFO`; Paramiko y Psycopg se limitan a `WARNING`. Se registran eventos del ciclo de vida, del pool y de los ciclos de recolección. El executor y las consultas SQL tienen mensajes adicionales en nivel `DEBUG`.
+
+El executor entrega un `TaskResult` con el resultado o la excepción de cada tarea. Actualmente el scheduler los consume sin evaluarlos: aún falta registrar o gestionar los fallos por servidor y los resultados parciales de cada ciclo.
 
 ### Persistencia
 
 Las tablas `memory_metrics`, `load_metrics` y `cpu_metrics` se relacionan con `servers` mediante claves foráneas. Cada medición contiene el identificador del servidor y su instante de recolección. Los índices compuestos por servidor y timestamp están orientados a optimizar las consultas temporales.
+
+`Database` utiliza `psycopg_pool.ConnectionPool` con un mínimo de 2 y un máximo de 5 conexiones. Los repositorios obtienen conexiones del pool mediante gestores de contexto; las operaciones concurrentes no necesitan compartir una única conexión. Las conexiones se devuelven al pool al finalizar su contexto, con commit en caso de éxito o rollback ante una excepción.
 
 ## Estructura del proyecto
 
@@ -87,7 +150,10 @@ Las tablas `memory_metrics`, `load_metrics` y `cpu_metrics` se relacionan con `s
 InfraWatch/
 ├── app/
 │   ├── common/                 # Utilidades compartidas
-│   ├── core/                   # Configuración y acceso a PostgreSQL
+│   ├── core/
+│   │   ├── config.py           # Configuración desde variables de entorno
+│   │   ├── database.py         # Pool y operaciones PostgreSQL
+│   │   └── logging_config.py   # Configuración de logging
 │   ├── inventory/
 │   │   ├── api/                # Routers, esquemas y dependencias
 │   │   ├── domain/             # Server, SSHConfig y contrato del repositorio
@@ -102,12 +168,16 @@ InfraWatch/
 │   │   │   └── repository.py
 │   │   ├── infrastructure/    # Transporte SSH y repositorio PostgreSQL
 │   │   ├── exceptions.py
+│   │   ├── executor.py         # Task, TaskResult y pool de hilos
+│   │   ├── scheduler.py        # Ciclos periódicos y detención
 │   │   └── service.py
-│   └── main.py
+│   └── main.py                 # Lifespan y registro de routers
 ├── scripts/
 │   └── init_db.py
 ├── tests/
-│   └── inventory/
+│   ├── core/
+│   ├── inventory/
+│   └── monitoring/
 ├── .gitignore
 └── requirements.txt
 ```
@@ -140,6 +210,12 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
+La versión actual de `requirements.txt` todavía no declara `psycopg-pool`, necesario para el nuevo acceso a PostgreSQL. Hasta actualizar ese archivo, instalar también:
+
+```bash
+python -m pip install psycopg-pool
+```
+
 ### 2. Configurar las variables de entorno
 
 Crear un archivo `.env` en la raíz del proyecto:
@@ -161,10 +237,18 @@ El archivo de hosts conocidos debe contener las claves públicas verificadas de 
 
 ### 3. Inicializar la base de datos
 
-Ejecutar desde la raíz sobre una base de datos vacía:
+El esquema se define en `scripts/init_db.py`. Actualmente, su bloque principal no abre el pool antes de ejecutar `initialize`, por lo que `python -m scripts.init_db` falla con `PoolClosed`.
 
-```bash
-python -m scripts.init_db
+Mientras se corrige ese punto, abrir una consola de Python desde la raíz del proyecto y ejecutar el siguiente bloque sobre una base de datos vacía:
+
+```python
+from scripts.init_db import database, initialize
+
+try:
+    database.open_pool()
+    initialize(database)
+finally:
+    database.close_pool()
 ```
 
 El script está destinado a crear las tablas e índices sobre una base de datos vacía. No constituye un sistema de migraciones y no debe ejecutarse repetidamente sobre un esquema existente.
@@ -172,12 +256,14 @@ El script está destinado a crear las tablas e índices sobre una base de datos 
 ### 4. Iniciar la aplicación
 
 ```bash
-python -m uvicorn app.main:app --reload
+python -m uvicorn app.main:app --workers 1
 ```
 
 - API: [http://127.0.0.1:8000](http://127.0.0.1:8000)
 - Swagger UI: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 - ReDoc: [http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc)
+
+La recolección automática se inicia al arrancar la API; solo se incluyen los servidores registrados con SSH habilitado. Para desarrollo, `--reload` puede utilizarse en lugar de `--workers 1`, teniendo en cuenta que los cambios de código reinician la aplicación y el scheduler.
 
 El servidor de desarrollo no debe exponerse a redes no confiables mientras no se implemente autenticación y autorización.
 
@@ -237,21 +323,26 @@ Un intervalo válido sin mediciones devuelve una lista vacía. Un rango con `sta
 El proyecto incluye pruebas unitarias del dominio y servicio de inventario.
 
 ```bash
-python -m pytest tests/
+python -m pytest tests/inventory/
 ```
 
-La cobertura de monitoreo, persistencia y pruebas de integración está pendiente.
+Existe también un script de prueba manual en `tests/monitoring/test_scheduler.py`. Requiere configuración real de PostgreSQL y SSH, y aún debe adaptarse a la nueva interfaz `start()` / `shutdown()` del scheduler. No constituye una suite automatizada de monitoreo. La cobertura de persistencia, concurrencia, ciclo de vida y pruebas de integración está pendiente.
 
 ## Roadmap
 
 - [x] Implementar el inventario y sus operaciones CRUD.
 - [x] Implementar la API REST de monitoreo bajo demanda y persistencia de métricas.
 - [x] Implementar consultas de última medición e historial.
-- [ ] Implementar recolección periódica y concurrente.
+- [x] Implementar recolección periódica y concurrente.
+- [x] Incorporar un pool de conexiones PostgreSQL.
+- [x] Integrar el scheduler y los recursos compartidos con el ciclo de vida de FastAPI.
+- [x] Incorporar logging básico.
+- [ ] Registrar los resultados y fallos individuales del scheduler, y reforzar el manejo de excepciones de inicio y apagado.
+- [ ] Actualizar las dependencias y el script de inicialización para el nuevo pool.
 - [ ] Ampliar las pruebas unitarias y de integración.
 - [ ] Incorporar límites o paginación para consultas históricas.
 - [ ] Incorporar políticas de retención de métricas.
-- [ ] Incorporar autenticación, autorización y logging.
+- [ ] Incorporar autenticación y autorización.
 - [ ] Gestionar migraciones de base de datos.
 - [ ] Desarrollar una interfaz web para visualizar el inventario y las métricas.
 
