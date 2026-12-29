@@ -9,8 +9,9 @@ class SSHDisabled(Exception):
 
 class SSHTimeout(Exception):
 
-    def __init__(self):
-        super().__init__("""Timeout of the SSH connection""")
+    def __init__(self, host: str):
+        self._host = host
+        super().__init__("""Timeout of the SSH connection to {host}""")
 
 class SSHAuthenticationError(Exception):
 

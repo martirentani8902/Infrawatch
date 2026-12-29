@@ -25,7 +25,7 @@ class SSHTransport():
                                 allow_agent=False,
                                 look_for_keys=False)
         except TimeoutError as e:
-            raise SSHTimeout() from e
+            raise SSHTimeout(self._hostname) from e
         except paramiko.ssh_exception.AuthenticationException as e:
             raise SSHAuthenticationError() from e
 
