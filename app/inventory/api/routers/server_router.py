@@ -29,49 +29,68 @@ def get_server(server_id: UUID, inventory: Annotated[ServerService, Depends(get_
         )
     return server
 
-@router.post("/servers", status_code=201)
+@router.post("/servers")
 def add_servers(servers: list[ServerPost], inventory: Annotated[ServerService, Depends(get_inventory)]):
-    server_list = [Server(hostname = server.hostname,
-                          ip_address = server.ip_address,
-                          role = server.role,
-                          status = server.status,
-                          ssh_config = (SSHConfig(**server.ssh.model_dump()) if server.ssh is not None else None)
-                        ) for server in servers   
-                ]
     try:
-        inventory.add_servers(server_list)
-    except exceptions.DuplicateHostnameError as e:
+        server_list = [Server(hostname = server.hostname,
+                            ip_address = server.ip_address,
+                            role = server.role,
+                            status = server.status,
+                            ssh_config = (SSHConfig(**server.ssh.model_dump()) if server.ssh is not None else None)
+                            ) for server in servers   
+                    ]
+    except (ValueError, TypeError) as e:
         raise HTTPException (
-            status_code=409,
-            detail="Hostname already exist"
+            status_code=422,
+            detail= str(e)
         ) from e
-    except exceptions.DuplicateIPError as e:
-        raise HTTPException (
-            status_code=409,
-            detail="IP address is already assigned"
-        )
+    result = inventory.add_servers(server_list)
+    if len(result.created) == len(server_list):
+        status = "success"
+    elif len(result.failed) == len(server_list):
+        status = "failed"
     else:
-        return {"message": "Servers added successfully"}
+        status = "partial success"
+    failed = []
+    for fail in result.failed:
+        json = {}
+        json["hostname"] = fail.server.hostname
+        json["error"] = str(fail.exception)
+        failed.append(json)
+    return {
+        "status": status,
+        "total": len(server_list),
+        "created_count": len(result.created),
+        "failed_count": len(result.failed),
+        "created": result.created,
+        "failed": failed
+    }
 
-@router.delete("/servers", status_code=204)
+@router.delete("/servers")
 def delete_servers(uuid_list: list[UUID], inventory: Annotated[ServerService, Depends(get_inventory)], all: bool = False):
     if all:
         inventory.delete_all_servers()
     else:
-        try:
-            inventory.delete_servers(uuid_list)
-        except exceptions.ServerNotFound as e:
-            raise HTTPException (
-                status_code=404,
-                detail={
-                    "message": str(e),
-                    "server_ids": [str(uid) for uid in e.server_ids]
-                }
-            ) from e
+        result = inventory.delete_servers(uuid_list)
+        if len(result.deleted) == len(uuid_list):
+            status = "success"
+        elif len(result.failed) == len(uuid_list):
+            status = "failed"
         else:
-            return {"message" : "All servers deleted successfully"}
+            status = "partial success"
+        not_found = []
+        for uuid in result.not_found:
+            not_found.append(uuid)
+        return {
+            "status": status,
+            "total": len(uuid_list),
+            "deleted_count": len(result.deleted),
+            "not_found_count": len(result.not_found),
+            "deleted": result.deleted,
+            "not_found": result.not_found
+        }
 
-@router.put("/servers", status_code=204)
+@router.put("/servers")
 def update_servers(servers: list[ServerPut], inventory: Annotated[ServerService, Depends(get_inventory)]):
     updates = {
         server.uuid: server.model_dump(
@@ -80,28 +99,41 @@ def update_servers(servers: list[ServerPut], inventory: Annotated[ServerService,
         for server in servers
     }
     try:
-        inventory.update_servers(updates)
-    except exceptions.ServerNotFound as error:
-        raise HTTPException (
-            status_code=404,
-            detail={
-                "message": str(error),
-                "server_ids": [str(uid) for uid in error.server_ids]
-            }
-        ) from error
-    except exceptions.DuplicateHostnameError as e:
-        raise HTTPException (
-            status_code=409,
-            detail="Hostname already exists"
+        result = inventory.update_servers(updates)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(
+            status_code=422,
+            detail= str(e)
         ) from e
-    except exceptions.DuplicateIPError as e:
-        raise HTTPException (
-            status_code=409,
-            detail="IP address is already designated"
-        ) from e
+    else:
+        if len(result.updated) == len(servers):
+            status = "success"
+        if (len(result.failed) + len(result.not_found)) == len(servers):
+            status = "failed"
+        else:
+            status = "partial success"
+        failed = []
+        for fail in result.failed:
+            json = {}
+            json["hostname"] = fail.server.hostname
+            json["error"] = str(fail.exception)
+            failed.append(json)
+        not_found = []
+        for uuid in result.not_found:
+            not_found.append(uuid)
+        return{
+            "status": status,
+            "total": len(servers),
+            "updated_count": len(result.updated),
+            "failed_count": len(result.failed),
+            "not_found_count": len(result.not_found),
+            "updated": result.updated,
+            "failed": failed,
+            "not_found": not_found
+        }
 
 
-@router.patch("/servers", status_code=204)
+@router.patch("/servers")
 def patch_servers(servers: list[ServerPatch], inventory: Annotated[ServerService, Depends(get_inventory)]):
     updates = {
         server.uuid: server.model_dump(
@@ -111,25 +143,39 @@ def patch_servers(servers: list[ServerPatch], inventory: Annotated[ServerService
         for server in servers
     }
     try:
-        inventory.update_servers(updates)
-    except exceptions.ServerNotFound as e:
-        raise HTTPException (
-            status_code=404,
-            detail={
-                "message": str(e),
-                "servers_ids": [str(uid) for uid in e.server_ids]
-            }
+        result = inventory.update_servers(updates)
+    except (ValueError, TypeError) as e:
+        raise HTTPException(
+            status_code=422,
+            detail= str(e)
         ) from e
-    except exceptions.DuplicateHostnameError as e:
-        raise HTTPException (
-            status_code=409,
-            detail="Hostname already exists"
-        ) from e
-    except exceptions.DuplicateIPError as e:
-        raise HTTPException (
-            status_code=409,
-            detail="IP address is already designated"
-        ) from e
+    else:
+        if len(result.updated) == len(servers):
+            status = "success"
+        if (len(result.failed) + len(result.not_found)) == len(servers):
+            status = "failed"
+        else:
+            status = "partial success"
+        failed = []
+        for fail in result.failed:
+            json = {}
+            json["hostname"] = fail.server.hostname
+            json["error"] = str(fail.exception)
+            failed.append(json)
+        not_found = []
+        for uuid in result.not_found:
+            not_found.append(uuid)
+        return{
+            "status": status,
+            "total": len(servers),
+            "updated_count": len(result.updated),
+            "failed_count": len(result.failed),
+            "not_found_count": len(result.not_found),
+            "updated": result.updated,
+            "failed": failed,
+            "not_found": not_found
+        }
+
 
 
 

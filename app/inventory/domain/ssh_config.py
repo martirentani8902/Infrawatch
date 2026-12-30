@@ -41,7 +41,7 @@ class SSHConfig():
     def user(self, name: str):
         if isinstance(name, str):
             if name.strip():
-                self._user = name
+                self._user = name.strip()
             else:
                 raise ValueError("Username cannot be empty")
         else:

@@ -2,6 +2,7 @@ from uuid import UUID
 from app.inventory.domain.server import Server, ServerRole, ServerStatus, ServerData
 from app.inventory.domain.repository import ServerRepository
 from app.inventory.domain.ssh_config import SSHConfig
+from app.inventory.infrastructure.exceptions import BulkCreationResult, BulkUpdateResult, BulkDeletionResult
 
 UPDATABLE_FIELDS = ("hostname", "ip_address", "role", "status", "ssh")
 UPDATABLE_SSH_FIELDS = ("enabled", "port", "user")
@@ -11,9 +12,9 @@ class ServerService():
     def __init__(self, repository: ServerRepository):
         self._repository = repository
 
-    def add_servers(self, servers: list[Server]) -> None:
-        self._repository.add_servers(servers)
-
+    def add_servers(self, servers: list[Server]) -> BulkCreationResult:
+        return self._repository.add_servers(servers)
+    
     def delete_all_servers(self) -> None:
         self._repository.delete_all_servers()
 
@@ -25,10 +26,10 @@ class ServerService():
     def get_server_by_uuid(self, uuid: UUID) -> Server:
         return self._repository.get_server_by_uuid(uuid)
 
-    def delete_servers(self, uuids: list[UUID]) -> None:
-        self._repository.delete_servers(uuids)
+    def delete_servers(self, uuids: list[UUID]) -> BulkDeletionResult:
+        return self._repository.delete_servers(uuids)
 
-    def update_servers(self, updates: dict[UUID, dict]) -> None:
+    def update_servers(self, updates: dict[UUID, dict]) -> BulkUpdateResult:
         servers = []
         for server_id, changes in updates.items():
             server = self._repository.get_server_by_uuid(server_id)
@@ -43,7 +44,7 @@ class ServerService():
                     raise ValueError(f"Attribute {attribute} cannot be updated")
             servers.append(server)
 
-        self._repository.update_servers(servers)
+        return self._repository.update_servers(servers)
         
 
     def _apply_ssh_changes(self, ssh: SSHConfig, changes: dict) -> None:

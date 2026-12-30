@@ -5,46 +5,50 @@ from app.inventory.domain.server import Server, ServerData, ServerRole, ServerSt
 from app.inventory.domain.repository import ServerRepository
 from app.inventory.domain.ssh_config import SSHConfig
 from app.core.database import Database
-import app.inventory.exceptions as exceptions
+from app.inventory.infrastructure.exceptions import ServerNotFound, BulkDeletionResult, BulkCreationResult, BulkUpdateResult, ServerCreationFailure, ServerUpdateFailure, DuplicateHostnameError, DuplicateIPError, NullValueError
 
 class ServerPostgresRepository(ServerRepository):
 
     def __init__(self, database: Database):
         self._database = database
 
-    def add_servers(self, servers: list[Server]) -> None:
-        try:
-            with self._database.connect() as conn:
-                with conn.cursor() as cur:
-                    for server in servers:
-                        query = """INSERT INTO servers (id, 
-                        hostname, 
-                        ip_address, 
-                        role, 
-                        status, 
-                        ssh_enabled, 
-                        ssh_port,
-                        ssh_user) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"""
-                        cur.execute(query,(
-                            server.uuid,
-                            server.hostname, 
-                            server.ip_address, 
-                            server.role, 
-                            server.status,
-                            server.ssh.enabled,
-                            server.ssh.port,
-                            server.ssh.user
+    def add_servers(self, servers: list[Server]) -> BulkCreationResult:
+        servers_added = []
+        servers_failed = []
+        query = """INSERT INTO servers (id, 
+        hostname, 
+        ip_address, 
+        role, 
+        status, 
+        ssh_enabled, 
+        ssh_port,
+        ssh_user) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"""
+        for server in servers:
+            try:
+                with self._database.connect() as conn:
+                    with conn.cursor() as cur:
+                            cur.execute(query,(
+                                server.uuid,
+                                server.hostname, 
+                                server.ip_address, 
+                                server.role, 
+                                server.status,
+                                server.ssh.enabled,
+                                server.ssh.port,
+                                server.ssh.user
+                                )
                             )
-                        )
-        except psycopg.errors.UniqueViolation as e:
-            if e.diag.constraint_name == "servers_hostname_key":
-                raise exceptions.DuplicateHostnameError from e
-            elif e.diag.constraint_name == "servers_ip_address_key":
-                raise exceptions.DuplicateIPError from e
+            except psycopg.errors.UniqueViolation as e:
+                if e.diag.constraint_name == "servers_hostname_key":
+                    servers_failed.append(ServerCreationFailure(server, DuplicateHostnameError(server.hostname)))
+                elif e.diag.constraint_name == "servers_ip_address_key":
+                    servers_failed.append(ServerCreationFailure(server, DuplicateIPError(server.ip_address)))
+            except psycopg.errors.NotNullViolation as e:
+                servers_failed.append(ServerCreationFailure(server, NullValueError(e.diag.column_name)))
             else:
-                raise
-        except Exception:
-            raise      
+                servers_added.append(server)
+        return BulkCreationResult(servers_added, servers_failed)
+                
 
     def delete_all_servers(self) -> None:
         with self._database.connect() as conn:
@@ -94,82 +98,86 @@ class ServerPostgresRepository(ServerRepository):
         return servers
 
     def get_server_by_uuid(self, uuid: UUID) -> Server:
+        query = """SELECT 
+        id, 
+        hostname, 
+        ip_address, 
+        role, 
+        status, 
+        ssh_enabled, 
+        ssh_port, 
+        ssh_user
+        FROM servers 
+        WHERE id = %s
+        """
         with self._database.connect() as conn:
             with conn.cursor() as cur:
-                query = """SELECT 
-                id, 
-                hostname, 
-                ip_address, 
-                role, 
-                status, 
-                ssh_enabled, 
-                ssh_port, 
-                ssh_user
-                FROM servers 
-                WHERE id = %s
-                """
                 cur.execute(query,(uuid,))
                 if cur.rowcount == 0:
-                    raise exceptions.ServerNotFound([uuid])
+                    raise ServerNotFound(uuid)
                 tupla_servidor = cur.fetchone()
                 return Server(tupla_servidor[1], 
                               str(tupla_servidor[2]), 
                               tupla_servidor[3], 
                               tupla_servidor[4], 
                               tupla_servidor[0],
-                              SSHConfig(tupla_servidor[5], tupla_servidor[6], tupla_servidor[7])
+                              SSHConfig(*tupla_servidor[5:])
                               )
 
-    def delete_servers(self, uuids: list[UUID]) -> None:
+    def delete_servers(self, uuids: list[UUID]) -> BulkDeletionResult:
         not_found: list[UUID] = []
+        deleted: list[UUID] = []
         query = "DELETE FROM servers WHERE id = %s"
 
         with self._database.connect() as conn:
             with conn.cursor() as cur:
                 for uuid in set(uuids):
                     cur.execute(query, (uuid,))
-
                     if cur.rowcount == 0:
                         not_found.append(uuid)
-            if not_found:
-                raise exceptions.ServerNotFound(not_found)
+                    else:
+                        deleted.append(uuid)
+        return BulkDeletionResult(deleted, not_found)
 
-    def update_servers(self, servers: list[Server]) -> None:
-        not_found: list[UUID] = []
-        try:
-            with self._database.connect() as conn:
-                with conn.cursor() as cur:
-                    for server in servers:
-                        query = """UPDATE servers SET hostname = %s, 
-                                                    ip_address = %s, 
-                                                    role = %s, 
-                                                    status = %s,
-                                                    ssh_enabled = %s,
-                                                    ssh_port = %s,
-                                                    ssh_user = %s
-                                                    WHERE id = %s"""
+    def update_servers(self, servers: list[Server]) -> BulkUpdateResult:
+        updated = list[Server] = []
+        not_found: list[Server] = []
+        failed = list[ServerUpdateFailure] = []
+        query = """UPDATE servers SET hostname = %s, 
+        ip_address = %s, 
+        role = %s, 
+        status = %s,
+        ssh_enabled = %s,
+        ssh_port = %s,
+        ssh_user = %s
+        WHERE id = %s"""
+        for server in servers:
+            try:
+                with self._database.connect() as conn:
+                    with conn.cursor() as cur:
                         cur.execute(query,(
-                                server.hostname,
-                                server.ip_address,
-                                server.role, 
-                                server.status, 
-                                server.ssh.enabled,
-                                server.ssh.port,
-                                server.ssh.user,
-                                server.uuid
+                            server.hostname,
+                            server.ip_address,
+                            server.role, 
+                            server.status, 
+                            server.ssh.enabled,
+                            server.ssh.port,
+                            server.ssh.user,
+                            server.uuid
                             )
                         )
                         if cur.rowcount == 0:
-                            not_found.append(server.uuid)
-                if not_found:
-                    raise exceptions.ServerNotFound(not_found)
-        except psycopg.errors.UniqueViolation as e:
-            constraint = e.diag.constraint_name
-            if constraint == "servers_hostname_key":
-                raise exceptions.DuplicateHostnameError from e
-            elif constraint == "servers_ip_address_key":
-                raise exceptions.DuplicateIPError from e
+                            not_found.append(server)
+            except psycopg.errors.UniqueViolation as e:
+                constraint = e.diag.constraint_name
+                if constraint == "servers_hostname_key":
+                    failed.append(ServerUpdateFailure(server, DuplicateHostnameError))
+                elif constraint == "servers_ip_address_key":
+                    failed.append(ServerUpdateFailure(server, DuplicateIPError))
+            except psycopg.errors.NotNullViolation as e:
+                failed.append(ServerUpdateFailure(server, NullValueError(e.diag.column_name)))
             else:
-                raise
+                updated.append(server)
+        return BulkUpdateResult(updated, failed, not_found)
                         
             
