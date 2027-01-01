@@ -140,9 +140,9 @@ class ServerPostgresRepository(ServerRepository):
         return BulkDeletionResult(deleted, not_found)
 
     def update_servers(self, servers: list[Server]) -> BulkUpdateResult:
-        updated = list[Server] = []
-        not_found: list[Server] = []
-        failed = list[ServerUpdateFailure] = []
+        updated: list[Server] = []
+        not_found: list[UUID] = []
+        failed: list[ServerUpdateFailure] = []
         query = """UPDATE servers SET hostname = %s, 
         ip_address = %s, 
         role = %s, 
@@ -167,15 +167,34 @@ class ServerPostgresRepository(ServerRepository):
                             )
                         )
                         if cur.rowcount == 0:
-                            not_found.append(server)
+                            raise ServerNotFound(server.uuid)
             except psycopg.errors.UniqueViolation as e:
                 constraint = e.diag.constraint_name
                 if constraint == "servers_hostname_key":
-                    failed.append(ServerUpdateFailure(server, DuplicateHostnameError))
+                    failed.append(
+                        ServerUpdateFailure(
+                            server, 
+                            DuplicateHostnameError(server.hostname)
+                        )
+                    )
                 elif constraint == "servers_ip_address_key":
-                    failed.append(ServerUpdateFailure(server, DuplicateIPError))
+                    failed.append(
+                        ServerUpdateFailure(
+                            server, 
+                            DuplicateIPError(server.ip_address)
+                        )
+                    )
+                else:
+                    raise
             except psycopg.errors.NotNullViolation as e:
-                failed.append(ServerUpdateFailure(server, NullValueError(e.diag.column_name)))
+                failed.append(
+                    ServerUpdateFailure(
+                        server, 
+                        NullValueError(e.diag.column_name)
+                    )
+                )
+            except ServerNotFound:
+                not_found.append(server.uuid)
             else:
                 updated.append(server)
         return BulkUpdateResult(updated, failed, not_found)
