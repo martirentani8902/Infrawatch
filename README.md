@@ -17,7 +17,7 @@ El proyecto se desarrolla también como un laboratorio práctico de ingeniería 
 - Configuración de acceso SSH por servidor.
 - Operaciones de creación, consulta, actualización y eliminación.
 - Filtrado por rol y estado, y ordenamiento de resultados.
-- Operaciones masivas mediante transacciones de PostgreSQL.
+- Operaciones masivas: creación y actualización con una transacción por servidor; eliminación de UUIDs dentro de una transacción compartida. No todas las operaciones masivas son atómicas.
 
 ### Monitoreo
 
@@ -304,7 +304,7 @@ Un intervalo válido sin mediciones devuelve una lista vacía. Un rango con `sta
 | Código HTTP | Caso |
 | --- | --- |
 | 200 | Recolección bajo demanda o consulta completada; la recolección de todas las métricas informa sus fallos individuales en el cuerpo de la respuesta |
-| 404 | Servidor no encontrado durante la recolección o ausencia de última medición |
+| 404 | Ausencia de última medición; servidor no encontrado durante la recolección (comportamiento previsto, pendiente de unificar excepciones) |
 | 409 | SSH deshabilitado en el inventario |
 | 422 | UUID, tipo de métrica o intervalo temporal inválido |
 | 502 | Fallo de autenticación SSH |
@@ -320,6 +320,16 @@ python -m pytest tests/inventory/
 
 Existe también un script de prueba manual en `tests/monitoring/test_scheduler.py`. Requiere configuración real de PostgreSQL y SSH, y aún debe adaptarse a la nueva interfaz `start()` / `shutdown()` del scheduler. No constituye una suite automatizada de monitoreo. La cobertura de persistencia, concurrencia, ciclo de vida y pruebas de integración está pendiente.
 
+## Limitaciones conocidas (revisión estática)
+
+- **Concurrencia de inventario:** PUT y PATCH leen el servidor en una transacción y escriben todas sus columnas en otra. Dos solicitudes concurrentes sobre el mismo servidor pueden perder cambios incluso cuando modifican campos diferentes. Se recomienda persistir únicamente los campos solicitados o implementar control transaccional de concurrencia.
+- **Resultados masivos:** el repositorio de actualización puede incluir un registro desaparecido tanto en `updated` como en `not_found`; además, almacena objetos Server en una lista declarada como UUIDs y clases de excepciones de unicidad en lugar de instancias. El router PUT/PATCH puede informar éxito parcial aun cuando todas las actualizaciones tuvieron éxito, debido a dos condiciones independientes.
+- **Eliminación:** el router consulta `result.failed`, atributo inexistente en BulkDeletionResult, cuando no se eliminan todos los UUIDs solicitados. Las claves foráneas de métricas impiden eliminar servidores con historial asociado; falta definir una política de conservación o eliminación.
+- **Excepciones:** existen definiciones de ServerNotFound en módulos distintos; el repositorio lanza la de infraestructura y los routers capturan la de inventario. Debe unificarse el contrato para garantizar las respuestas 404 previstas.
+- **Scheduler:** descarta TaskResult y una excepción al consultar el inventario puede terminar su hilo. No hay coordinación de recolecciones manuales y automáticas.
+- **Tipado:** Database.connect() devuelve un gestor de contexto de conexión, no una Connection directamente.
+- **Validación:** estos hallazgos provienen de inspección del código, no de pruebas de ejecución ni de carga.
+
 ## Roadmap
 
 - [x] Implementar el inventario y sus operaciones CRUD.
@@ -331,6 +341,9 @@ Existe también un script de prueba manual en `tests/monitoring/test_scheduler.p
 - [x] Incorporar logging básico.
 - [x] Actualizar las dependencias y la inicialización de la base de datos para el nuevo pool.
 - [x] Propagar las excepciones del lifespan y proteger el `join()` del scheduler.
+- [ ] Corregir actualizaciones perdidas y definir límites transaccionales para PUT/PATCH.
+- [ ] Corregir resultados masivos, unificar excepciones y definir eliminación de servidores con métricas.
+- [ ] Corregir la anotación de Database.connect().
 - [ ] Registrar los resultados y fallos individuales del scheduler, y gestionar fallos del ciclo de recolección.
 - [ ] Garantizar el cierre del pool ante fallos en el script de inicialización.
 - [ ] Adaptar el script de prueba manual del scheduler a `start()` y `shutdown()`.
