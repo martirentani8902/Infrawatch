@@ -23,11 +23,11 @@ class Database():
         , min_size=2, max_size=5, open=False
         )
 
-    def open_pool(self):
+    def open_pool(self) -> None:
         logger.info("Opening database pool connections")
         self._pool.open(wait=True)
 
-    def close_pool(self):
+    def close_pool(self) -> None:
         logger.info("Closing database pool connections")
         self._pool.close()
 
